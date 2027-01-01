@@ -461,8 +461,8 @@ const MAX_ATT=8;
 const METERS=[['','No meter'],['km','Kilometres (km)'],['mi','Miles (mi)'],['h','Running hours (h)']];
 const KINDS=[['part','Part'],['labour','Labour'],['transport','Transport'],['travel','Travel'],['other','Other']];
 const KIND_LABELS={part:['Quantity','Unit cost'],labour:['Hours','Rate per hour'],transport:['Quantity','Cost each'],travel:['Trips or hours','Cost each'],other:['Quantity','Amount each']};
-const APP_VERSION='6.0.0.0';
-const RELEASE_NOTES=['Tasks in a case now have three timer buttons on top: Start working, Start travel and Further action. Press one and the clock starts in real time; press it again to stop. The status pull-down is gone for these tasks.','The time is added to Parts, labour and costs automatically as Work time, Travel time and Further action time, priced at the hourly rates you set in Settings.','Complete task and Cancel task buttons close the task and stop the clock. Every start and stop is recorded in the activity log.'];
+const APP_VERSION='6.1.0.0';
+const RELEASE_NOTES=['One account for I Got This, Masrouf and Storage Inventory. Open Settings and enter your Storage Inventory password once on each device; your records move with you.','Forgot password is now in Settings, and a new password works in all three apps.','Equipment cards you already shared keep working.'];
 const PAGES_URL='https://malekw96.github.io/home-work-orders/';
 const RELEASES_URL='https://github.com/MalekW96/home-work-orders/releases';
 const BRIDGE=window.AndroidBridge||window.IOSBridge;
@@ -761,11 +761,17 @@ async function boot(){
    Records stay on this device as before. When you sign in, each change is also sent to your private
    space in Firestore, and changes made on your other devices are pulled in. Last edit wins.
    Sign in uses Firebase Authentication; the confirmation email is sent by Firebase. */
-const FB={key:'AIzaSyB8UW2Zjc_L5eDIgXpcWNETpRE6YYoyJQo',project:'igotthis-baf3e'};
-const FS_BASE='https://firestore.googleapis.com/v1/projects/'+FB.project+'/databases/(default)/documents';
-const SYNC_KEY='hwo:sync:fb1', SB_SESSION='hwo:fb:v1';
 const lsGet=(k,d)=>{ try{ return JSON.parse(localStorage.getItem(k)||'null')||d; }catch(e){ return d; } };
 const lsSet=(k,v)=>{ try{ if(v===null) localStorage.removeItem(k); else localStorage.setItem(k,JSON.stringify(v)); }catch(e){} };
+/* One account for I Got This, Masrouf and Storage Inventory: they share the FB_ONE project, each in its own folder
+   (here users/{uid}/records). A device still signed in to the former project (FB_OLD) keeps syncing there until the
+   person signs in once to the shared account; see oneSwitch. */
+const FB_ONE={key:'AIzaSyDMKtV9uIkopONzbdwYxdlKBFnbnVIqTFs',project:'storageinventory-fd8ca'};
+const FB_OLD={key:'AIzaSyB8UW2Zjc_L5eDIgXpcWNETpRE6YYoyJQo',project:'igotthis-baf3e'};
+const fsBase=f=>'https://firestore.googleapis.com/v1/projects/'+f.project+'/databases/(default)/documents';
+let FB,FS_BASE,SYNC_KEY,SB_SESSION;
+function fbUse(f){ const o=f===FB_OLD; FB=f; FS_BASE=fsBase(f); SYNC_KEY=o?'hwo:sync:fb1':'hwo:sync:fb2'; SB_SESSION=o?'hwo:fb:v1':'hwo:fb:v2'; }
+fbUse(lsGet('hwo:fb:v1',null)&&!lsGet('hwo:one',null)?FB_OLD:FB_ONE);
 const SY={st:lsGet(SYNC_KEY,{cursor:null,dirty:{},known:{},init:false,uid:''}),sess:lsGet(SB_SESSION,null),p:null,busy:false,again:false,err:'',msg:'',mode:'in',last:lsGet('hwo:sync:last',null),timer:null};
 const syncOn=()=>!!(S.db&&S.db._x&&!S.readOnly);
 const syStore=()=>lsSet(SYNC_KEY,SY.st);
@@ -779,7 +785,8 @@ async function fbFetch(url,o){
     return j;
   } finally{ clearTimeout(to); }
 }
-const idt=(op,body)=>fbFetch('https://identitytoolkit.googleapis.com/v1/accounts:'+op+'?key='+FB.key,{body:JSON.stringify(body)});
+const idtAt=(f,op,body)=>fbFetch('https://identitytoolkit.googleapis.com/v1/accounts:'+op+'?key='+f.key,{body:JSON.stringify(body)});
+const idt=(op,body)=>idtAt(FB,op,body);
 function fbStoreSession(r,more){
   const old=SY.sess||{};
   SY.sess=Object.assign({id:r.idToken||r.id_token,refresh:r.refreshToken||r.refresh_token,exp:Date.now()+(+(r.expiresIn||r.expires_in)||3600)*1000,uid:r.localId||r.user_id||old.uid||'',email:r.email||old.email||'',name:old.name||'',verified:!!old.verified},more||{});
@@ -803,7 +810,7 @@ async function fbLookup(){
 }
 function fbMsg(e){
   const m=String(e.message||''), c=m.split(' ')[0];
-  const map={EMAIL_EXISTS:'That email already has an account. Sign in instead.',INVALID_LOGIN_CREDENTIALS:'Wrong email or password.',INVALID_PASSWORD:'Wrong email or password.',EMAIL_NOT_FOUND:'Wrong email or password.',INVALID_EMAIL:'That email address is not valid.',MISSING_PASSWORD:'Enter a password.',USER_DISABLED:'This account has been disabled.',TOO_MANY_ATTEMPTS_TRY_LATER:'Too many attempts. Wait a few minutes and try again.',OPERATION_NOT_ALLOWED:'Email sign in is switched off for this app.',WEAK_PASSWORD:'The password is too weak. Use at least 8 characters.'};
+  const map={EMAIL_EXISTS:'That email already has an account, maybe from Masrouf or Storage Inventory. Sign in with that password instead.',INVALID_LOGIN_CREDENTIALS:'Wrong email or password.',INVALID_PASSWORD:'Wrong email or password.',EMAIL_NOT_FOUND:'Wrong email or password.',INVALID_EMAIL:'That email address is not valid.',MISSING_PASSWORD:'Enter a password.',USER_DISABLED:'This account has been disabled.',TOO_MANY_ATTEMPTS_TRY_LATER:'Too many attempts. Wait a few minutes and try again.',OPERATION_NOT_ALLOWED:'Email sign in is switched off for this app.',WEAK_PASSWORD:'The password is too weak. Use at least 8 characters.'};
   return map[c]||(m||('Something went wrong (HTTP '+e.status+').'));
 }
 const syNetErr=e=>(e.name==='AbortError'||e instanceof TypeError)?'Could not reach the sign in service. Check your connection.':'';
@@ -813,9 +820,36 @@ async function sbSignIn(email,pw){
   try{
     const r=await idt('signInWithPassword',{email,password:pw,returnSecureToken:true});
     fbNewUser(r.localId); SY.sess=null; fbStoreSession(r,{name:r.displayName||'',verified:false}); await fbLookup();
-    SY.busy=false; if(!SY.sess.verified){ SY.msg='Confirm your email to start syncing. We sent a confirmation email when you signed up; you can send it again below.'; syPaint(); return; }
+    SY.busy=false; if(!SY.sess.verified){ await fbResend(); return; }
     syPaint(); await syncNow(true);
   }catch(e){ SY.busy=false; SY.err=syNetErr(e)||fbMsg(e); syPaint(); }
+}
+/* signs in to the shared account on a device that still uses the former project */
+async function oneSwitch(pw,make){
+  const old=SY.sess; if(FB!==FB_OLD||!old||SY.moving) return;
+  const stop=m=>{ SY.moving=false; SY.err=m; syPaint(); };
+  SY.moving=true; SY.err=''; SY.msg=''; SY.ask=false; syPaint();
+  let r; try{ r=await idtAt(FB_ONE,make?'signUp':'signInWithPassword',{email:old.email,password:pw,returnSecureToken:true}); }
+  catch(e){ SY.ask=!make&&!syNetErr(e); return stop(syNetErr(e)||fbMsg(e)); }
+  /* last sync with the former account, so this device moves over with the newest copy of everything */
+  if(old.verified){
+    while(SY.p) await SY.p; SY.again=false; await syncNow();
+    if(SY.sess&&SY.err) return stop('Your latest changes could not be saved yet, so nothing was switched. '+SY.err);
+  }
+  lsSet('hwo:one',1); fbUse(FB_ONE); SY.err='';
+  SY.st={cursor:null,dirty:SY.st.dirty,known:{},init:false,uid:r.localId}; syStore();
+  SY.sess=null; fbStoreSession(r,{name:r.displayName||old.name||'',email:old.email,verified:false}); SY.moving=false;
+  try{ if(!r.displayName&&old.name) await idt('update',{idToken:SY.sess.id,displayName:old.name,returnSecureToken:false}); }catch(e){}
+  try{ await fbLookup(); }catch(e){ SY.err=syNetErr(e)||fbMsg(e); syPaint(); return; }
+  if(!SY.sess.verified){ await fbResend(); return; }
+  SY.msg='This device now uses your shared account.'; syPaint(); await syncNow(true);
+}
+async function fbForgot(email){
+  if(!/^\S+@\S+\.\S+$/.test(email)){ SY.err='Enter your email first, then press Forgot password.'; syPaint(); return; }
+  SY.email=email; SY.err=''; SY.msg='';
+  try{ await idtAt(FB_ONE,'sendOobCode',{requestType:'PASSWORD_RESET',email}); SY.msg='If '+email+' has an account, a link to choose a new password is on its way. Check spam too. The new password works in all three apps.'; }
+  catch(e){ SY.err=syNetErr(e)||fbMsg(e); }
+  syPaint();
 }
 async function sbSignUp(first,last,email,pw){
   SY.email=email; SY.err=''; SY.msg=''; SY.busy=true; syPaint();
@@ -1068,6 +1102,8 @@ async function syncRun(manual){
       moved.push(loc); x.put(p,row.data); st.known[p]=row.updated_at; delete st.dirty[p]; return;
     }
     if(row.deleted){ if(d.del){ delete st.dirty[p]; } st.known[p]=row.updated_at; return; }
+    /* first meeting of this device and the account: compare when each copy was last edited */
+    if(!d.ts&&loc&&row.data&&loc.updatedAt&&row.data.updatedAt&&Date.parse(loc.updatedAt)>Date.parse(row.data.updatedAt)){ st.known[p]=row.updated_at; return; }
     if(rts>d.ts){ x.put(p,row.data); delete st.dirty[p]; }
     st.known[p]=row.updated_at;
   };
@@ -1096,6 +1132,7 @@ async function syncRun(manual){
     }
     SY.last=new Date().toISOString(); lsSet('hwo:sync:last',SY.last); SY.err='';
     if(manual) toast('Synced');
+    oneReshare();
   }catch(e){
     SY.err=!SY.sess?'Please sign in again.':(e.name==='AbortError'||e instanceof TypeError)?'Offline. Changes are kept here and will sync when you are back online.':'Sync problem: '+e.message;
     if(manual) toast(SY.err,true);
@@ -1106,9 +1143,19 @@ function syncStart(){
   if(!S.db||!S.db._x) return;
   S.db._x.onWrite((p,del)=>{ if(p==='meta/numbering') return; SY.st.dirty[p]={ts:Date.now(),del:!!del}; syStore(); syncSoon(); });
   if(SY.sess&&SY.sess.verified){ setTimeout(()=>syncNow(),1200); }
+  if(FB===FB_OLD&&SY.sess) setTimeout(()=>toast('One account for all your apps: open Settings to switch.'),4000);
   setInterval(()=>{ if(document.visibilityState==='visible') syncNow(); },60000);
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') syncNow(); });
   window.addEventListener('online',()=>syncNow());
+}
+function oneHTML(){
+  const dis=SY.moving?' disabled':'';
+  return `<div class="panel" style="margin-top:12px;padding:14px"><h3 class="sec-h">One account for all your apps</h3>
+   <p class="hint">I Got This, Masrouf and Storage Inventory now share one sign-in. Enter the password you use in <b>Storage Inventory</b> for <b>${esc(SY.sess.email)}</b>. Your records move with you, and your old copy is kept.</p>
+   <label class="fld"><span>Password</span><span style="display:flex;gap:8px;align-items:center"><input id="sy-pass" type="password" style="flex:1;min-width:0" autocomplete="current-password"><button type="button" class="btn sm" data-action="pw-toggle" aria-pressed="false" aria-label="Show password">Show</button></span></label>
+   <div class="addrow"><button type="button" class="btn sm primary" data-action="one-go"${dis}>${SY.moving?'Switching…':'Switch to the shared account'}</button><button type="button" class="btn sm ghost" data-action="one-forgot"${dis}>Forgot password?</button></div>
+   ${SY.ask?`<p class="hint">Never used Storage Inventory or Masrouf with this email? Type a password (at least 8 characters) and create the shared account.</p><div class="addrow"><button type="button" class="btn sm" data-action="one-new"${dis}>Create the shared account</button></div>`:''}
+   ${SY.err&&!SY.busy?`<p class="hint" style="color:var(--danger)">${esc(SY.err)}</p>`:''}</div>`;
 }
 function syncBlock(){
   if(!S.db||!S.db._x) return '';
@@ -1123,13 +1170,13 @@ function syncBlock(){
     const pend=Object.keys(SY.st.dirty).length;
     return `<div><h3 class="sec-h">Account sync</h3>
      <p class="hint">Signed in as <b>${esc(SY.sess.name?SY.sess.name+' ('+SY.sess.email+')':SY.sess.email)}</b>. ${SY.busy?'Syncing…':SY.err?esc(SY.err):SY.last?'Last synced '+esc(fmtDT(SY.last))+'.':'Not synced yet.'}${pend&&!SY.busy?' '+pend+' change'+(pend===1?'':'s')+' waiting to send.':''}</p>
-     <div class="addrow"><button type="button" class="btn sm" data-action="sync-now"${SY.busy?' disabled':''}>Sync now</button><button type="button" class="btn sm" data-action="qr-scan"${SY.sess.verified?'':' disabled'}>Sign in another device</button><button type="button" class="btn sm ghost" data-action="sync-out">Sign out</button></div>
-     ${SY.msg?`<p class="hint">${esc(SY.msg)}</p>`:''}</div>`;
+     <div class="addrow"><button type="button" class="btn sm" data-action="sync-now"${SY.busy?' disabled':''}>Sync now</button><button type="button" class="btn sm" data-action="qr-scan"${SY.sess.verified&&FB===FB_ONE?'':' disabled'}>Sign in another device</button><button type="button" class="btn sm ghost" data-action="sync-out">Sign out</button></div>
+     ${SY.msg?`<p class="hint">${esc(SY.msg)}</p>`:''}${FB===FB_OLD?oneHTML():''}</div>`;
   }
   if(SY.qr) return qrPanelHTML();
   const up=SY.mode==='up', dis=SY.busy?' disabled':'';
   return `<div><h3 class="sec-h">Account sync</h3>
-   <p class="hint">Sign in to keep this device in step with your other devices. The records also stay on this device.</p>
+   <p class="hint">Sign in to keep this device in step with your other devices. The records also stay on this device. One account works in I Got This, Masrouf and Storage Inventory: use the same email and password.</p>
 
    <div class="seg" role="group" aria-label="Account"><button type="button" data-action="sync-mode" data-mode="in" aria-pressed="${!up}">Sign in</button><button type="button" data-action="sync-mode" data-mode="up" aria-pressed="${up}">Sign up</button></div>
    ${up?`<label class="fld"><span>Name</span><input id="sy-first" type="text" autocomplete="given-name" required></label>
@@ -1137,7 +1184,7 @@ function syncBlock(){
    <label class="fld"><span>Email</span><input id="sy-email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required value="${esc(SY.email||'')}"></label>
    <label class="fld"><span>${up?'Create a password':'Password'}</span><span style="display:flex;gap:8px;align-items:center"><input id="sy-pass" type="password" style="flex:1;min-width:0" autocomplete="${up?'new-password':'current-password'}" required${up?' minlength="8"':''}><button type="button" class="btn sm" id="sy-eye" data-action="pw-toggle" aria-pressed="false" aria-label="Show password">Show</button></span></label>
    ${up?'<p class="hint">At least 8 characters.</p>':''}
-   <div class="addrow"><button type="button" class="btn sm primary" data-action="${up?'sync-up':'sync-in'}"${dis}>${SY.busy?(up?'Creating account…':'Signing in…'):(up?'Sign up':'Sign in')}</button>${up?'':`<button type="button" class="btn sm" data-action="qr-start"${dis}>Sign in with a QR code</button>`}</div>
+   <div class="addrow"><button type="button" class="btn sm primary" data-action="${up?'sync-up':'sync-in'}"${dis}>${SY.busy?(up?'Creating account…':'Signing in…'):(up?'Sign up':'Sign in')}</button>${up?'':`<button type="button" class="btn sm" data-action="qr-start"${dis}>Sign in with a QR code</button><button type="button" class="btn sm ghost" data-action="sync-forgot"${dis}>Forgot password?</button>`}</div>
    ${SY.msg?`<p class="hint">${esc(SY.msg)}</p>`:''}
    ${SY.err?`<p class="hint" style="color:var(--danger)">${esc(SY.err)}</p>`:''}</div>`;
 }
@@ -2819,7 +2866,21 @@ async function sharePublish(a,tok){
   const w={update:{name:shareName(tok),fields:{owner:{stringValue:SY.sess.uid},data:{stringValue:JSON.stringify(assetSnapshot(a))}}},updateTransforms:[{fieldPath:'updated',setToServerValue:'REQUEST_TIME'}]};
   await fsReq(':commit',{writes:[w]});
 }
-async function shareUnpublish(tok){ await fsReq(':commit',{writes:[{delete:shareName(tok)}]}); }
+async function shareUnpublish(tok){
+  if(FB===FB_OLD){ await fsReq(':commit',{writes:[{delete:shareName(tok)}]}); return; }
+  /* an empty card, not a missing one: a missing card would make the page look in the former project */
+  await fsReq(':commit',{writes:[{update:{name:shareName(tok),fields:{owner:{stringValue:SY.sess.uid},data:{stringValue:'null'}}}}]});
+  const o=lsGet('hwo:fb:v1',null); if(!o) return;
+  try{
+    const j=await fbFetch('https://securetoken.googleapis.com/v1/token?key='+FB_OLD.key,{headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(o.refresh)});
+    await fbFetch(fsBase(FB_OLD)+'/shared/'+encodeURIComponent(tok),{method:'DELETE',headers:{Authorization:'Bearer '+j.id_token}});
+  }catch(e){}
+}
+/* once after moving to the shared account: links made before keep working and keep following later edits */
+async function oneReshare(){
+  if(FB!==FB_ONE||!lsGet('hwo:fb:v1',null)||lsGet('hwo:one:cards',null)||!shareReady()) return;
+  try{ for(const a of S.assets.values()) if(a.shareId) await sharePublish(a,a.shareId); lsSet('hwo:one:cards',1); }catch(e){}
+}
 const shareReady=()=>!!(SY.sess&&SY.sess.verified);
 async function openShare(id){
   const a=S.assets.get(id); if(!a) return;
@@ -2882,7 +2943,8 @@ async function shareViewerInit(){
     <div class="cv-btns">${android?`<a class="btn primary" href="${RELEASES_URL}/latest" rel="noopener">Download for Android</a>`:ios?`<a class="btn primary" href="${PAGES_URL}" rel="noopener" data-cv="app">Open the web app</a><a class="btn" href="${RELEASES_URL}/latest" rel="noopener">iPhone app file</a>`:`<a class="btn primary" href="${PAGES_URL}" data-cv="app">Use it in your browser</a><a class="btn" href="${RELEASES_URL}/latest" rel="noopener">Download the apps</a>`}</div>
     <p class="hint">${android?'Open the downloaded file to install it. Android may ask you to allow installing from your browser.':ios?'On iPhone, the easiest way is the web app: open it in Safari, tap Share, then Add to Home Screen.':'Phone apps for Android and iPhone are on the download page.'}</p></section>`;
   try{
-    const j=await fbFetch(FS_BASE+'/shared/'+encodeURIComponent(tok)+'?key='+FB.key,{method:'GET',headers:{}});
+    const card=f=>fbFetch(fsBase(f)+'/shared/'+encodeURIComponent(tok)+'?key='+f.key,{method:'GET',headers:{}});
+    const j=await card(FB_ONE).catch(e=>{ if(e.status===404||e.status===403) return card(FB_OLD); throw e; });
     const d=JSON.parse((j.fields&&j.fields.data&&j.fields.data.stringValue)||'null'); if(!d) throw new Error('empty');
     const added=d.createdAt?pmStamp(d.createdAt):''; const ed=d.updatedAt&&d.updatedAt!==d.createdAt?pmStamp(d.updatedAt):'';
     v.innerHTML=`<div class="cv-in"><p class="cv-brand">I GOT THIS</p><p class="hint">An equipment card shared with you</p>
@@ -3057,6 +3119,9 @@ document.addEventListener('click',e=>{
       if(!/^\S+@\S+\.\S+$/.test(em.value.trim())){ SY.err='Enter a valid email address.'; syPaint(); break; }
       if(pw.value.length<8){ SY.err='The password needs at least 8 characters.'; syPaint(); break; }
       sbSignUp(f.value.trim(),l.value.trim(),em.value.trim(),pw.value); break; }
+    case 'one-go': case 'one-new': { const pw=$('#sy-pass'), v=pw?pw.value:'', mk=el.dataset.action==='one-new'; if(!v||(mk&&v.length<8)){ SY.err=mk?'The password needs at least 8 characters.':'Enter your password.'; syPaint(); break; } oneSwitch(v,mk); break; }
+    case 'one-forgot': if(SY.sess) fbForgot(SY.sess.email); break;
+    case 'sync-forgot': { const em=$('#sy-email'); fbForgot(em?em.value.trim():''); break; }
     case 'sync-resend': fbResend(); break;
     case 'sync-confirmed': fbConfirmed(); break;
     case 'pw-toggle': { const pw=$('#sy-pass'); if(!pw) break; const show=pw.type==='password'; pw.type=show?'text':'password'; el.textContent=show?'Hide':'Show'; el.setAttribute('aria-pressed',String(show)); el.setAttribute('aria-label',show?'Hide password':'Show password'); break; }
@@ -3125,7 +3190,7 @@ document.addEventListener('change',e=>{
   if(e.target&&e.target.id==='st-restore'){ readRestore(e.target.files&&e.target.files[0]); return; }
   onInput(e);
 });
-document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target&&e.target.id==='sy-pass'){ e.preventDefault(); const b=$('[data-action="sync-in"]'); if(b) b.click(); return; } if(e.key==='Enter'&&e.target&&e.target.id==='ck-new'){ e.preventDefault(); ckAdd(); return; } if(e.key==='Escape'&&(!$('#modal').hidden||!$('#modal2').hidden||!$('#addmenu').hidden)){ e.preventDefault(); closeTop(); } });
+document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target&&e.target.id==='sy-pass'){ e.preventDefault(); const b=$('[data-action="sync-in"]')||$('[data-action="one-go"]'); if(b) b.click(); return; } if(e.key==='Enter'&&e.target&&e.target.id==='ck-new'){ e.preventDefault(); ckAdd(); return; } if(e.key==='Escape'&&(!$('#modal').hidden||!$('#modal2').hidden||!$('#addmenu').hidden)){ e.preventDefault(); closeTop(); } });
 window.addEventListener('hashchange',()=>{ const h=location.hash.slice(1); if(['dashboard','cases','orders','assets','parts','resources'].indexOf(h)>=0&&h!==S.view){ S.view=h; render(); } });
 (function(){ const h=location.hash.slice(1); if(['dashboard','cases','orders','assets','parts','resources'].indexOf(h)>=0) S.view=h; })();
 (function(){ if(!/^#qr=/.test(location.hash)) return; const link=PAGES_URL+location.hash; try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}

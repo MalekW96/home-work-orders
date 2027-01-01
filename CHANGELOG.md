@@ -1,5 +1,12 @@
 # Changelog
 
+## 6.1.0.0
+
+- One account for I Got This, Masrouf and Storage Inventory. They now share one Firebase project (storageinventory-fd8ca); I Got This keeps its records in its own folder of the account. A device that is signed in to the former project keeps syncing there until you enter the shared password once in Settings. Before it switches, it does a last sync, so it takes the newest copy of everything along. The former project is not changed or emptied.
+- When a device meets the account for the first time, the copy edited last wins.
+- Forgot password button in Settings. Signing in with an email that is not confirmed yet sends the confirmation email straight away.
+- Shared equipment cards made before the move keep working; Stop sharing also removes the former copy.
+
 ## 6.0.0.0
 
 - Tasks that belong to a case get Start working, Start travel and Further action timer buttons instead of the status pull-down. The clock runs in real time and survives closing the app; only one runs at a time.
