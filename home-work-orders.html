@@ -134,6 +134,7 @@ button.hero:active{transform:scale(.99)}
 .catrow .cd li span:last-child{font-variant-numeric:tabular-nums}
 .qrbox{background:#fff;border-radius:12px;padding:12px;max-width:270px;margin:10px auto;box-shadow:var(--shadow)}
 .qrbox svg{display:block;width:100%;height:auto}
+.qrcode8{text-align:center;font-size:30px;font-weight:700;letter-spacing:2px;margin:10px 0;user-select:all;-webkit-user-select:all}
 .qrvid{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;background:#000;margin:8px 0}
 .strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:6px}
 .strip>div{background:var(--panel);border-radius:14px;box-shadow:var(--shadow);padding:12px 14px;container-type:inline-size;min-width:0}
@@ -461,8 +462,8 @@ const MAX_ATT=8;
 const METERS=[['','No meter'],['km','Kilometres (km)'],['mi','Miles (mi)'],['h','Running hours (h)']];
 const KINDS=[['part','Part'],['labour','Labour'],['transport','Transport'],['travel','Travel'],['other','Other']];
 const KIND_LABELS={part:['Quantity','Unit cost'],labour:['Hours','Rate per hour'],transport:['Quantity','Cost each'],travel:['Trips or hours','Cost each'],other:['Quantity','Amount each']};
-const APP_VERSION='6.1.0.0';
-const RELEASE_NOTES=['One account for I Got This, Masrouf and Storage Inventory. Open Settings and enter your Storage Inventory password once on each device; your records move with you.','Forgot password is now in Settings, and a new password works in all three apps.','Equipment cards you already shared keep working.'];
+const APP_VERSION='6.2.0.0';
+const RELEASE_NOTES=['Sign in with a code: no password needed if you are already signed in to Masrouf, Storage Inventory or I Got This somewhere.','The new device shows a QR code and a short code. Scan or type it in the app you are signed in to: Settings, Sign in another app.','Still on the old I Got This account? Settings now lets you switch with a code too.'];
 const PAGES_URL='https://malekw96.github.io/home-work-orders/';
 const RELEASES_URL='https://github.com/MalekW96/home-work-orders/releases';
 const BRIDGE=window.AndroidBridge||window.IOSBridge;
@@ -831,6 +832,11 @@ async function oneSwitch(pw,make){
   SY.moving=true; SY.err=''; SY.msg=''; SY.ask=false; syPaint();
   let r; try{ r=await idtAt(FB_ONE,make?'signUp':'signInWithPassword',{email:old.email,password:pw,returnSecureToken:true}); }
   catch(e){ SY.ask=!make&&!syNetErr(e); return stop(syNetErr(e)||fbMsg(e)); }
+  await oneMove(r);
+}
+/* r: the shared account's session, from a password or from another app's code */
+async function oneMove(r){
+  const old=SY.sess, stop=m=>{ SY.moving=false; SY.err=m; syPaint(); };
   /* last sync with the former account, so this device moves over with the newest copy of everything */
   if(old.verified){
     while(SY.p) await SY.p; SY.again=false; await syncNow();
@@ -838,8 +844,8 @@ async function oneSwitch(pw,make){
   }
   lsSet('hwo:one',1); fbUse(FB_ONE); SY.err='';
   SY.st={cursor:null,dirty:SY.st.dirty,known:{},init:false,uid:r.localId}; syStore();
-  SY.sess=null; fbStoreSession(r,{name:r.displayName||old.name||'',email:old.email,verified:false}); SY.moving=false;
-  try{ if(!r.displayName&&old.name) await idt('update',{idToken:SY.sess.id,displayName:old.name,returnSecureToken:false}); }catch(e){}
+  SY.sess=null; fbStoreSession(r,{name:r.displayName||old.name||'',email:r.email||old.email,verified:false}); SY.moving=false;
+  try{ if(!r.displayName&&old.name&&(!r.email||r.email===old.email)) await idt('update',{idToken:SY.sess.id,displayName:old.name,returnSecureToken:false}); }catch(e){}
   try{ await fbLookup(); }catch(e){ SY.err=syNetErr(e)||fbMsg(e); syPaint(); return; }
   if(!SY.sess.verified){ await fbResend(); return; }
   SY.msg='This device now uses your shared account.'; syPaint(); await syncNow(true);
@@ -875,11 +881,10 @@ async function fbConfirmed(){
   catch(e){ SY.err=syNetErr(e)||fbMsg(e); }
   SY.busy=false; syPaint();
 }
-/* ---------- sign in with a QR code ----------
-   The new device shows a QR code. A device that is already signed in scans it and approves. The signed-in
-   device then hands over its session, encrypted with a key that only exists inside the QR code, through a
-   short-lived record in Firestore (transfers/{id}). The key never goes to the server. */
-const QR_TTL=5*60*1000;
+/* ---------- sign in with a code ----------
+   The app that wants to sign in shows a short code, also as a QR code; any of the three apps that is signed in
+   scans or types it and approves. See Link below. The helpers here also read the longer #qr= codes that versions
+   up to 6.1 show, so a device that has not updated yet can still be signed in from this one. */
 const b64u=u=>{ let t=''; for(let i=0;i<u.length;i++) t+=String.fromCharCode(u[i]); return btoa(t).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
 const unb64u=t=>{ t=String(t).replace(/-/g,'+').replace(/_/g,'/'); while(t.length%4) t+='='; const r=atob(t),u=new Uint8Array(r.length); for(let i=0;i<r.length;i++) u[i]=r.charCodeAt(i); return u; };
 const catU8=(...a)=>{ const n=a.reduce((x,y)=>x+y.length,0), o=new Uint8Array(n); let k=0; a.forEach(y=>{ o.set(y,k); k+=y.length; }); return o; };
@@ -919,60 +924,119 @@ function qrOpen(key,tok){
 }
 const libP={};
 function loadLib(n){ return libP[n]||(libP[n]=new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='libs/'+n+'.min.js'; sc.onload=()=>res(); sc.onerror=()=>{ delete libP[n]; rej(new Error('lib')); }; document.head.appendChild(sc); })); }
-function deviceLabel(){
-  const ua=navigator.userAgent||''; const os=/Android/i.test(ua)?'Android':/iPhone|iPad|iPod/i.test(ua)?'iPhone or iPad':/Windows/i.test(ua)?'Windows':/Mac OS X/i.test(ua)?'Mac':/Linux/i.test(ua)?'Linux':'a device';
-  if(!window.HWO_WEB) return 'The '+os+' app';
-  const br=/Edg\//.test(ua)?'Edge':/Firefox\//.test(ua)?'Firefox':/Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'A browser';
-  return br+' on '+os;
-}
 const qrParse=t=>{ const m=/#qr=([A-Za-z0-9_-]{16,40})\.([A-Za-z0-9_-]{43})/.exec(String(t||'')); return m?{id:m[1],key:m[2]}:null; };
 const trUrl=id=>FS_BASE+'/transfers/'+encodeURIComponent(id);
+/* ===== Sign in with a code (shared by Masrouf, I Got This and Storage Inventory; keep the copies identical) =====
+   The app that wants to sign in shows an 8-character code, also as a QR code. An app that is already signed in reads
+   it, shows who is asking, and on approval hands over the session through a short-lived record (transfers/{id}).
+   The record's id and the key that encrypts the session are both worked out from the code, and the code itself never
+   goes to the server. Codes work once and for 5 minutes. fetcher(url, method, headers, body) -> {status, text}. */
+const Link=(()=>{
+  const PROJECT="storageinventory-fd8ca",KEY="AIzaSyDMKtV9uIkopONzbdwYxdlKBFnbnVIqTFs",TTL=5*60*1000;
+  const DOCS="projects/"+PROJECT+"/databases/(default)/documents",FS="https://firestore.googleapis.com/v1/"+DOCS;
+  const ABC="0123456789ABCDEFGHJKMNPQRSTVWXYZ",enc=t=>new TextEncoder().encode(t);
+  const cat=(...a)=>{const o=new Uint8Array(a.reduce((s,x)=>s+x.length,0));let p=0;for(const x of a){o.set(x,p);p+=x.length}return o};
+  const b64u=u=>btoa(String.fromCharCode(...u)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  const unb64u=s=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
+  const K=[],H0=[];(()=>{const pr=n=>{for(let i=2;i*i<=n;i++)if(n%i===0)return false;return true},fr=x=>((x-Math.floor(x))*4294967296)|0;for(let n=2;K.length<64;n++)if(pr(n)){if(H0.length<8)H0.push(fr(Math.pow(n,1/2)));K.push(fr(Math.pow(n,1/3)))}})();
+  const sha=m=>{
+    const l=m.length,p=new Uint8Array((l+9+63)>>6<<6);p.set(m);p[l]=128;const dv=new DataView(p.buffer);dv.setUint32(p.length-4,l*8);dv.setUint32(p.length-8,Math.floor(l/536870912));
+    const h=H0.slice(),w=new Int32Array(64),r=(x,n)=>x>>>n|x<<32-n;
+    for(let o=0;o<p.length;o+=64){
+      for(let i=0;i<16;i++)w[i]=dv.getInt32(o+i*4);
+      for(let i=16;i<64;i++){const a=w[i-15],b=w[i-2];w[i]=w[i-16]+(r(a,7)^r(a,18)^a>>>3)+w[i-7]+(r(b,17)^r(b,19)^b>>>10)|0}
+      let [a,b,c,d,e,f,g,k]=h;
+      for(let i=0;i<64;i++){const t=k+(r(e,6)^r(e,11)^r(e,25))+(e&f^~e&g)+K[i]+w[i]|0,u=(r(a,2)^r(a,13)^r(a,22))+(a&b^a&c^b&c)|0;k=g;g=f;f=e;e=d+t|0;d=c;c=b;b=a;a=t+u|0}
+      [a,b,c,d,e,f,g,k].forEach((v,i)=>{h[i]=h[i]+v|0});
+    }
+    const o=new Uint8Array(32),ov=new DataView(o.buffer);h.forEach((v,i)=>ov.setInt32(i*4,v));return o;
+  };
+  const mac=(key,msg)=>{const k=new Uint8Array(64);k.set(key.length>64?sha(key):key);return sha(cat(k.map(x=>x^92),sha(cat(k.map(x=>x^54),msg))))};
+  const xor=(key,iv,d)=>{const o=new Uint8Array(d.length);for(let i=0,c=0;i<d.length;i+=32,c++){const s=mac(key,cat(iv,new Uint8Array([c>>>24&255,c>>>16&255,c>>>8&255,c&255,1])));for(let j=0;j<32&&i+j<d.length;j++)o[i+j]=d[i+j]^s[j]}return o};
+  const seal=(key,text,iv=crypto.getRandomValues(new Uint8Array(16)))=>{const ct=xor(key,iv,enc(text));return b64u(cat(iv,ct,mac(key,cat(enc("tag"),iv,ct))))};
+  const open=(key,tok)=>{const b=unb64u(tok);if(b.length<49)throw new Error("bad");const iv=b.slice(0,16),ct=b.slice(16,-32),tag=b.slice(-32),want=mac(key,cat(enc("tag"),iv,ct));let d=0;for(let i=0;i<32;i++)d|=want[i]^tag[i];if(d)throw new Error("bad");return new TextDecoder().decode(xor(key,iv,ct))};
+  /* slow on purpose, so a record can't be matched to its code by trying them all */
+  const derive=code=>{const c=enc(code);let u=mac(c,enc("link-v2"));for(let i=0;i<4000;i++)u=mac(c,u);return{id:b64u(mac(u,enc("id"))).slice(0,24),key:mac(u,enc("key"))}};
+  const fail=(k,m)=>{const e=new Error(m);e.kind=k;return e};
+  let net=async(url,method,headers,body)=>{const r=await fetch(url,{method,headers,body,cache:"no-store"});return{status:r.status,text:await r.text()}};
+  const call=async(url,method,body,tok)=>{
+    let r;try{r=await net(url,method,{"Content-Type":"application/json",...(tok?{Authorization:"Bearer "+tok}:{})},body?JSON.stringify(body):undefined)}catch(e){throw fail("net","You're offline. Check the connection and try again.")}
+    if(r.status===200)return r.text?JSON.parse(r.text):{};
+    throw fail(r.status===404||r.status===409?"gone":r.status===403||r.status===401?"denied":"server","That didn't work ("+r.status+"). Try again.");
+  };
+  const name=id=>DOCS+"/transfers/"+id,commit=(w,tok)=>call(FS+":commit?key="+KEY,"POST",{writes:[w]},tok);
+  const normal=t=>{
+    let s=String(t||"").trim();const m=/[#?&]link=([^&\s]+)/i.exec(s);if(m)s=m[1];
+    s=s.toUpperCase().replace(/[\s-]/g,"").replace(/O/g,"0").replace(/[IL]/g,"1");
+    return s.length===8&&[...s].every(c=>ABC.includes(c))?s:null;
+  };
+  return{
+    use(f){net=f},normal,pretty:c=>c.slice(0,4)+"-"+c.slice(4),derive,seal,open,TTL,
+    device(){const u=navigator.userAgent||"";return/Android/i.test(u)?"Android":/iPhone|iPad|iPod/i.test(u)?"iPhone or iPad":/Windows/i.test(u)?"Windows":/Mac OS X/i.test(u)?"Mac":/Linux/i.test(u)?"Linux":"another device"},
+    /* ---- the app that wants to sign in ---- */
+    async create(label){
+      const code=[...crypto.getRandomValues(new Uint8Array(8))].map(b=>ABC[b&31]).join(""),{id,key}=derive(code),exp=Date.now()+TTL;
+      await commit({update:{name:name(id),fields:{label:{stringValue:label.slice(0,70)},exp:{timestampValue:new Date(exp).toISOString()}}},currentDocument:{exists:false}});
+      return{code,id,key,exp};
+    },
+    /* resolves with {refresh,name,email} once approved; null if alive() says stop; throws "gone" when it expires */
+    async wait(q,alive){
+      while(alive()){
+        await new Promise(r=>setTimeout(r,2000));if(!alive())return null;
+        if(Date.now()>q.exp){this.cancel(q);throw fail("gone","That code expired. Get a new one.")}
+        let j;try{j=await call(FS+"/transfers/"+q.id+"?key="+KEY,"GET")}catch(e){if(e.kind==="gone")throw fail("gone","That code is no longer valid. Get a new one.");continue}
+        const p=j.fields&&j.fields.payload&&j.fields.payload.stringValue;
+        if(p){this.cancel(q);const d=JSON.parse(open(q.key,p));if(!d.r)throw fail("server","That didn't work. Get a new code.");return{refresh:d.r,name:d.n||"",email:d.e||""}}
+      }
+      return null;
+    },
+    cancel(q){commit({delete:name(q.id)}).catch(()=>{})},
+    /* ---- the app that is already signed in ---- */
+    async look(text){
+      const code=normal(text);if(!code)throw fail("bad","That isn't a sign-in code. It has 8 letters and numbers.");
+      const k=derive(code);let j;try{j=await call(FS+"/transfers/"+k.id+"?key="+KEY,"GET")}catch(e){throw e.kind==="gone"?fail("gone","No app is waiting with that code. Check it, or get a new one."):e}
+      const f=j.fields||{};if(f.payload||Date.parse((f.exp||{}).timestampValue)<Date.now())throw fail("gone","That code was already used or has expired. Get a new one.");
+      return{...k,label:(f.label||{}).stringValue||"Another app"};
+    },
+    /* s: {refresh,name,email,uid}, tok: a fresh id token of the same person */
+    async approve(k,s,tok){
+      try{await commit({update:{name:name(k.id),fields:{payload:{stringValue:seal(k.key,JSON.stringify({r:s.refresh,n:s.name||"",e:s.email||""}))},by:{stringValue:s.uid}}},updateMask:{fieldPaths:["payload","by"]},currentDocument:{exists:true}},tok)}
+      catch(e){throw e.kind==="gone"||e.kind==="denied"?fail("gone","That code has expired or was already used. Get a new one."):e}
+    },
+  };
+})();
 SY.qr=null;
 function qrCancel(del){
   const q=SY.qr; SY.qr=null; if(!q) return;
-  if(del) fbFetch(trUrl(q.id)+'?key='+FB.key,{method:'DELETE',headers:{}}).catch(()=>{});
+  if(del&&q.t) Link.cancel(q.t);
 }
 async function qrStart(){
   qrCancel(true); SY.err=''; SY.msg='';
-  const idb=crypto.getRandomValues(new Uint8Array(18)), id=b64u(idb).slice(0,24), key=crypto.getRandomValues(new Uint8Array(32));
-  const code=PAGES_URL+'#qr='+id+'.'+b64u(key);
-  const me=SY.qr={id,key,code,exp:Date.now()+QR_TTL,svg:'',err:''}; syPaint();
+  const me=SY.qr={t:null,svg:''}; syPaint();
   try{
-    await loadLib('qrcode'); const q=qrcode(0,'M'); q.addData(code); q.make(); me.svg=q.createSvgTag({cellSize:4,margin:0,scalable:true});
-    await fbFetch(FS_BASE+'/transfers?documentId='+encodeURIComponent(id)+'&key='+FB.key,{body:JSON.stringify({fields:{label:{stringValue:deviceLabel()},exp:{timestampValue:new Date(me.exp).toISOString()}}})});
-    if(SY.qr!==me) return; syPaint(); qrPoll(me);
-  }catch(e){ if(SY.qr!==me) return; SY.qr=null; SY.err=syNetErr(e)||'The QR code could not be created right now. Try again in a moment.'; syPaint(); }
+    await loadLib('qrcode'); const t=await Link.create('I Got This on '+Link.device());
+    if(SY.qr!==me){ Link.cancel(t); return; }
+    const q=qrcode(0,'M'); q.addData(PAGES_URL+'#link='+t.code); q.make(); me.svg=q.createSvgTag({cellSize:4,margin:0,scalable:true}); me.t=t; syPaint();
+    const d=await Link.wait(t,()=>SY.qr===me); if(!d) return;
+    SY.qr=null; SY.busy=true; syPaint(); await qrFinish(d);
+  }catch(e){ if(SY.qr&&SY.qr!==me) return; SY.qr=null; SY.busy=false; SY.err=syNetErr(e)||e.message||'Signing in with the code did not work. Get a new one.'; syPaint(); }
 }
-async function qrPoll(me){
-  while(SY.qr===me){
-    await sleep(2000); if(SY.qr!==me) return;
-    if(Date.now()>me.exp){ qrCancel(true); SY.err='That QR code expired. Press the button to get a new one.'; syPaint(); return; }
-    try{
-      const j=await fbFetch(trUrl(me.id)+'?key='+FB.key,{method:'GET',headers:{}});
-      const pl=j&&j.fields&&j.fields.payload&&j.fields.payload.stringValue;
-      if(pl){ await qrFinish(me,pl); return; }
-    }catch(e){ if(e.status===404){ if(SY.qr===me){ SY.qr=null; SY.err='That QR code is no longer valid. Press the button to get a new one.'; syPaint(); } return; } }
-  }
-}
-async function qrFinish(me,pl){
-  try{
-    const d=JSON.parse(qrOpen(me.key,pl)); if(!d||!d.r) throw new Error('bad');
-    const j=await fbFetch('https://securetoken.googleapis.com/v1/token?key='+FB.key,{headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(d.r)});
-    if(SY.qr!==me) return; SY.qr=null;
-    fbNewUser(j.user_id); SY.sess=null; fbStoreSession(j,{name:d.n||'',email:d.e||'',verified:false}); await fbLookup();
-    fsReq('/transfers/'+encodeURIComponent(me.id),null,'DELETE').catch(()=>{});
-    SY.msg='Signed in with a QR code.'; syPaint();
-    if(SY.sess.verified) await syncNow(true);
-  }catch(e){ SY.qr=null; SY.err=syNetErr(e)||'Signing in with the QR code did not work. Start again.'; syPaint(); }
+async function qrFinish(d){
+  const j=await fbFetch('https://securetoken.googleapis.com/v1/token?key='+FB_ONE.key,{headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(d.refresh)});
+  SY.busy=false;
+  if(FB===FB_OLD&&SY.sess){ SY.moving=true; syPaint(); await oneMove({idToken:j.id_token,refreshToken:j.refresh_token,expiresIn:j.expires_in,localId:j.user_id,displayName:d.name,email:d.email}); return; }
+  if(FB===FB_OLD) { lsSet('hwo:one',1); fbUse(FB_ONE); }
+  fbNewUser(j.user_id); SY.sess=null; fbStoreSession(j,{name:d.name||'',email:d.email||'',verified:false}); await fbLookup();
+  SY.msg='Signed in with a code.'; syPaint();
+  if(SY.sess.verified) await syncNow(true);
 }
 function qrPanelHTML(){
-  const q=SY.qr; const t=new Date(q.exp); const hh=String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0');
-  return `<div><h3 class="sec-h">Sign in with a QR code</h3>
-   <p class="hint">On a device that is already signed in, open <b>Settings</b>, press <b>Sign in another device</b> and scan this code.</p>
-   ${q.svg?`<div class="qrbox" role="img" aria-label="QR code to sign in this device">${q.svg}</div>`:'<p class="hint">Creating the code…</p>'}
-   <p class="hint" style="text-align:center">Waiting for approval. Valid until ${hh}.</p>
-   <div class="addrow"><button type="button" class="btn sm" data-action="qr-copy">Copy code link</button><button type="button" class="btn sm ghost" data-action="qr-cancel">Cancel</button></div>
-   ${SY.err?`<p class="hint" style="color:var(--danger)">${esc(SY.err)}</p>`:''}</div>`;
+  const q=SY.qr;
+  return `<div><h3 class="sec-h">Sign in with a code</h3>
+   <p class="hint">Open Masrouf, Storage Inventory or I Got This where you are already signed in. In its settings, press <b>Sign in another app</b>, then scan or type this code.</p>
+   ${q.t?`<div class="qrbox" role="img" aria-label="QR code to sign in this device">${q.svg}</div><p class="qrcode8">${Link.pretty(q.t.code)}</p>
+   <p class="hint" style="text-align:center">Works once, for 5 minutes. Waiting for approval…</p>`:'<p class="hint">Getting a code…</p>'}
+   <div class="addrow"><button type="button" class="btn sm" data-action="qr-copy"${q.t?'':' disabled'}>Copy code</button><button type="button" class="btn sm ghost" data-action="qr-cancel">Cancel</button></div></div>`;
 }
 /* the device that is already signed in */
 function qrScanClose(){
@@ -991,21 +1055,21 @@ function renderQrScan(){
   const st=S.qrScan; const host=$('#modal2'); if(!st){ qrScanClose(); return; }
   host.hidden=false; let body='', foot='';
   if(st.step==='scan'){
-    body=`<p class="hint">Point the camera at the QR code on the new device.</p><video id="qr-v" class="qrvid" playsinline muted></video>
+    body=`<p class="hint">In the app you want to sign in to (Masrouf, Storage Inventory or I Got This), press <b>Sign in with a code</b>. Then scan or type its code here.</p><video id="qr-v" class="qrvid" playsinline muted${st.err&&!st.stream?' hidden':''}></video>
      ${st.err?`<p class="hint" style="color:var(--danger)">${esc(st.err)}</p>`:''}
-     <label class="fld"><span>Or paste the code link from the new device</span><input id="qr-paste" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(PAGES_URL)}#qr=…"></label>
-     <div class="addrow"><button type="button" class="btn sm" data-action="qr-use">Use this link</button></div>`;
+     <label class="fld"><span>Or type the code</span><input id="qr-paste" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX"></label>
+     <div class="addrow"><button type="button" class="btn sm" data-action="qr-use">Continue</button></div>`;
   } else if(st.step==='busy'){ body='<p class="hint">Checking the code…</p>'; }
   else if(st.step==='confirm'){
     body=`<p>Sign in <b>${esc(st.pending.label)}</b> as <b>${esc(SY.sess.email)}</b>?</p>
-     <p class="hint">Only approve if you are looking at that device's screen right now and started this yourself. Anyone you approve gets full access to your records.</p>
+     <p class="hint">Only approve if you are looking at that device's screen right now and started this yourself. It gets full access to your account in all three apps.</p>
      ${st.err?`<p class="hint" style="color:var(--danger)">${esc(st.err)}</p>`:''}`;
     foot=`<button type="button" class="btn primary" data-action="qr-approve"${st.sending?' disabled':''}>${st.sending?'Approving…':'Approve'}</button>`;
   } else if(st.step==='done'){ body=`<p><b>Done.</b> ${esc(st.pending.label)} is signed in.</p>`; }
   else if(st.step==='error'){ body=`<p style="color:var(--danger)">${esc(st.err)}</p>`; foot=`<button type="button" class="btn" data-action="qr-rescan">Scan again</button>`; }
   host.innerHTML=`<div class="scrim" data-action="close-modal2"></div>
   <section class="sheet narrow" role="dialog" aria-modal="true" aria-labelledby="qs-h">
-   <header class="sheet-h"><div><p class="eyebrow">Account</p><h2 id="qs-h">Sign in another device</h2></div><button type="button" class="icon" data-action="close-modal2" aria-label="Close">&times;</button></header>
+   <header class="sheet-h"><div><p class="eyebrow">Account</p><h2 id="qs-h">Sign in another app</h2></div><button type="button" class="icon" data-action="close-modal2" aria-label="Close">&times;</button></header>
    <div class="sheet-b">${body}</div>
    <footer class="sheet-f"><span></span><div class="acts"><button type="button" class="btn" data-action="close-modal2">${st.step==='done'?'Close':'Cancel'}</button>${foot}</div></footer></section>`;
   syncInert();
@@ -1015,7 +1079,7 @@ async function qrCamStart(st){
   try{
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) throw new Error('nocam');
     st.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
-  }catch(e){ if(S.qrScan===st){ st.err='The camera is not available. Allow camera access, or paste the code link from the new device.'; renderQrScan(); } return; }
+  }catch(e){ if(S.qrScan===st){ st.err='The camera is not available. Allow camera access, or type the code.'; renderQrScan(); } return; }
   if(S.qrScan!==st||st.step!=='scan'){ st.stream.getTracks().forEach(t=>t.stop()); return; }
   renderQrScan();
   let det=null; if('BarcodeDetector' in window){ try{ det=new BarcodeDetector({formats:['qr_code']}); }catch(e){} }
@@ -1028,15 +1092,20 @@ async function qrCamStart(st){
       let text='';
       if(det){ try{ const r=await det.detect(v); text=(r[0]&&r[0].rawValue)||''; }catch(e){} }
       else if(window.jsQR){ const w=Math.min(640,v.videoWidth), h=Math.round(v.videoHeight*w/v.videoWidth); cv.width=w; cv.height=h; cx.drawImage(v,0,0,w,h); const im=cx.getImageData(0,0,w,h); const r=jsQR(im.data,w,h); text=(r&&r.data)||''; }
-      if(text&&qrParse(text)){ qrScanned(st,text); return; }
+      if(text&&(qrParse(text)||Link.normal(text))){ qrScanned(st,text); return; }
     }
     st.timer=setTimeout(tick,200);
   };
   tick();
 }
 async function qrScanned(st,text){
-  const c=qrParse(text); if(!c){ st.err='That is not a sign-in code from this app.'; renderQrScan(); return; }
+  const c=qrParse(text); if(!c&&!Link.normal(text)){ st.err='That is not a sign-in code. It has 8 letters and numbers.'; renderQrScan(); return; }
   st.step='busy'; try{ st.stream&&st.stream.getTracks().forEach(t=>t.stop()); }catch(e){} st.stream=null; renderQrScan();
+  if(!c){
+    try{ const w=await Link.look(text); if(S.qrScan!==st) return; st.pending=Object.assign(w,{link:true}); st.step='confirm'; st.err=''; }
+    catch(e){ if(S.qrScan!==st) return; st.step='error'; st.err=e.message; }
+    renderQrScan(); return;
+  }
   try{
     const j=await fbFetch(trUrl(c.id)+'?key='+FB.key,{method:'GET',headers:{}}); const f=(j&&j.fields)||{};
     const exp=f.exp&&f.exp.timestampValue?Date.parse(f.exp.timestampValue):0;
@@ -1048,11 +1117,15 @@ async function qrScanned(st,text){
 async function qrApprove(){
   const st=S.qrScan; if(!st||!st.pending||st.sending) return; st.sending=true; st.err=''; renderQrScan();
   try{
+    if(st.pending.link){
+      await fbRefresh(); /* a fresh pass that says the email is confirmed */
+      await Link.approve(st.pending,SY.sess,SY.sess.id); if(S.qrScan!==st) return; st.sending=false; st.step='done'; renderQrScan(); return;
+    }
     await fbToken(); if(!SY.sess) throw new Error('out');
     const pl=qrSeal(st.pending.key,JSON.stringify({r:SY.sess.refresh,e:SY.sess.email,n:SY.sess.name,u:SY.sess.uid}));
     await fsReq('/transfers/'+encodeURIComponent(st.pending.id)+'?updateMask.fieldPaths=payload&updateMask.fieldPaths=by&currentDocument.exists=true',{fields:{payload:{stringValue:pl},by:{stringValue:SY.sess.uid}}},'PATCH');
     if(S.qrScan!==st) return; st.sending=false; st.step='done'; renderQrScan();
-  }catch(e){ if(S.qrScan!==st) return; st.sending=false; st.err=e.status===404?'That code has expired. Start again on the new device.':(syNetErr(e)||'Approving did not work. Try again.'); renderQrScan(); }
+  }catch(e){ if(S.qrScan!==st) return; st.sending=false; st.err=e.status===404?'That code has expired. Start again on the new device.':(syNetErr(e)||(e.kind&&e.message)||'Approving did not work. Try again.'); renderQrScan(); }
 }
 function sbSignOut(){ qrCancel(true); SY.sess=null; lsSet(SB_SESSION,null); SY.st={cursor:null,dirty:SY.st.dirty,known:{},init:false,uid:''}; syStore(); SY.err=''; SY.msg=''; syPaint(); }
 const fsDocId=p=>encodeURIComponent(p);
@@ -1151,9 +1224,12 @@ function syncStart(){
 function oneHTML(){
   const dis=SY.moving?' disabled':'';
   return `<div class="panel" style="margin-top:12px;padding:14px"><h3 class="sec-h">One account for all your apps</h3>
-   <p class="hint">I Got This, Masrouf and Storage Inventory now share one sign-in. Enter the password you use in <b>Storage Inventory</b> for <b>${esc(SY.sess.email)}</b>. Your records move with you, and your old copy is kept.</p>
+   <p class="hint">I Got This, Masrouf and Storage Inventory now share one sign-in. Your records move with you, and your old copy is kept.</p>
+   <p class="hint">Already signed in to Storage Inventory or Masrouf? You don't need a password.</p>
+   <div class="addrow"><button type="button" class="btn sm primary" data-action="qr-start"${dis}>Switch with a code</button></div>
+   <p class="hint" style="margin-top:14px">Or enter the password you use in <b>Storage Inventory</b> for <b>${esc(SY.sess.email)}</b>.</p>
    <label class="fld"><span>Password</span><span style="display:flex;gap:8px;align-items:center"><input id="sy-pass" type="password" style="flex:1;min-width:0" autocomplete="current-password"><button type="button" class="btn sm" data-action="pw-toggle" aria-pressed="false" aria-label="Show password">Show</button></span></label>
-   <div class="addrow"><button type="button" class="btn sm primary" data-action="one-go"${dis}>${SY.moving?'Switching…':'Switch to the shared account'}</button><button type="button" class="btn sm ghost" data-action="one-forgot"${dis}>Forgot password?</button></div>
+   <div class="addrow"><button type="button" class="btn sm" data-action="one-go"${dis}>${SY.moving?'Switching…':'Switch with the password'}</button><button type="button" class="btn sm ghost" data-action="one-forgot"${dis}>Forgot password?</button></div>
    ${SY.ask?`<p class="hint">Never used Storage Inventory or Masrouf with this email? Type a password (at least 8 characters) and create the shared account.</p><div class="addrow"><button type="button" class="btn sm" data-action="one-new"${dis}>Create the shared account</button></div>`:''}
    ${SY.err&&!SY.busy?`<p class="hint" style="color:var(--danger)">${esc(SY.err)}</p>`:''}</div>`;
 }
@@ -1170,13 +1246,13 @@ function syncBlock(){
     const pend=Object.keys(SY.st.dirty).length;
     return `<div><h3 class="sec-h">Account sync</h3>
      <p class="hint">Signed in as <b>${esc(SY.sess.name?SY.sess.name+' ('+SY.sess.email+')':SY.sess.email)}</b>. ${SY.busy?'Syncing…':SY.err?esc(SY.err):SY.last?'Last synced '+esc(fmtDT(SY.last))+'.':'Not synced yet.'}${pend&&!SY.busy?' '+pend+' change'+(pend===1?'':'s')+' waiting to send.':''}</p>
-     <div class="addrow"><button type="button" class="btn sm" data-action="sync-now"${SY.busy?' disabled':''}>Sync now</button><button type="button" class="btn sm" data-action="qr-scan"${SY.sess.verified&&FB===FB_ONE?'':' disabled'}>Sign in another device</button><button type="button" class="btn sm ghost" data-action="sync-out">Sign out</button></div>
-     ${SY.msg?`<p class="hint">${esc(SY.msg)}</p>`:''}${FB===FB_OLD?oneHTML():''}</div>`;
+     <div class="addrow"><button type="button" class="btn sm" data-action="sync-now"${SY.busy?' disabled':''}>Sync now</button><button type="button" class="btn sm" data-action="qr-scan"${SY.sess.verified&&FB===FB_ONE?'':' disabled'}>Sign in another app</button><button type="button" class="btn sm ghost" data-action="sync-out">Sign out</button></div>
+     ${SY.msg?`<p class="hint">${esc(SY.msg)}</p>`:''}${FB===FB_OLD?(SY.qr?`<div class="panel" style="margin-top:12px;padding:14px">${qrPanelHTML()}</div>`:oneHTML()):''}</div>`;
   }
   if(SY.qr) return qrPanelHTML();
   const up=SY.mode==='up', dis=SY.busy?' disabled':'';
   return `<div><h3 class="sec-h">Account sync</h3>
-   <p class="hint">Sign in to keep this device in step with your other devices. The records also stay on this device. One account works in I Got This, Masrouf and Storage Inventory: use the same email and password.</p>
+   <p class="hint">Sign in to keep this device in step with your other devices. The records also stay on this device. One account works in I Got This, Masrouf and Storage Inventory. Already signed in to one of them? Use a code, no password needed.</p>
 
    <div class="seg" role="group" aria-label="Account"><button type="button" data-action="sync-mode" data-mode="in" aria-pressed="${!up}">Sign in</button><button type="button" data-action="sync-mode" data-mode="up" aria-pressed="${up}">Sign up</button></div>
    ${up?`<label class="fld"><span>Name</span><input id="sy-first" type="text" autocomplete="given-name" required></label>
@@ -1184,7 +1260,7 @@ function syncBlock(){
    <label class="fld"><span>Email</span><input id="sy-email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required value="${esc(SY.email||'')}"></label>
    <label class="fld"><span>${up?'Create a password':'Password'}</span><span style="display:flex;gap:8px;align-items:center"><input id="sy-pass" type="password" style="flex:1;min-width:0" autocomplete="${up?'new-password':'current-password'}" required${up?' minlength="8"':''}><button type="button" class="btn sm" id="sy-eye" data-action="pw-toggle" aria-pressed="false" aria-label="Show password">Show</button></span></label>
    ${up?'<p class="hint">At least 8 characters.</p>':''}
-   <div class="addrow"><button type="button" class="btn sm primary" data-action="${up?'sync-up':'sync-in'}"${dis}>${SY.busy?(up?'Creating account…':'Signing in…'):(up?'Sign up':'Sign in')}</button>${up?'':`<button type="button" class="btn sm" data-action="qr-start"${dis}>Sign in with a QR code</button><button type="button" class="btn sm ghost" data-action="sync-forgot"${dis}>Forgot password?</button>`}</div>
+   <div class="addrow"><button type="button" class="btn sm primary" data-action="${up?'sync-up':'sync-in'}"${dis}>${SY.busy?(up?'Creating account…':'Signing in…'):(up?'Sign up':'Sign in')}</button>${up?'':`<button type="button" class="btn sm" data-action="qr-start"${dis}>Sign in with a code</button><button type="button" class="btn sm ghost" data-action="sync-forgot"${dis}>Forgot password?</button>`}</div>
    ${SY.msg?`<p class="hint">${esc(SY.msg)}</p>`:''}
    ${SY.err?`<p class="hint" style="color:var(--danger)">${esc(SY.err)}</p>`:''}</div>`;
 }
@@ -3130,9 +3206,9 @@ document.addEventListener('click',e=>{
     case 'sync-out': sbSignOut(); break;
     case 'qr-start': qrStart(); break;
     case 'qr-cancel': qrCancel(true); syPaint(); break;
-    case 'qr-copy': if(SY.qr){ navigator.clipboard.writeText(SY.qr.code).then(()=>toast('Code link copied'),()=>toast('Press and hold the link to copy it.',true)); } break;
+    case 'qr-copy': if(SY.qr){ if(SY.qr.t) navigator.clipboard.writeText(Link.pretty(SY.qr.t.code)).then(()=>toast('Code copied'),()=>toast('Could not copy. Type the code instead.',true)); } break;
     case 'qr-scan': openQrScan(); break;
-    case 'qr-use': { const i=$('#qr-paste'); if(S.qrScan&&i){ if(qrParse(i.value)) qrScanned(S.qrScan,i.value); else { S.qrScan.err='That is not a sign-in code from this app.'; renderQrScan(); } } break; }
+    case 'qr-use': { const i=$('#qr-paste'); if(S.qrScan&&i){ if(qrParse(i.value)||Link.normal(i.value)) qrScanned(S.qrScan,i.value); else { const v=i.value; S.qrScan.err='That is not a sign-in code. It has 8 letters and numbers.'; renderQrScan(); $('#qr-paste').value=v; } } break; }
     case 'qr-approve': qrApprove(); break;
     case 'qr-rescan': { S.qrScan={step:'scan',err:'',pending:null}; renderQrScan(); qrCamStart(S.qrScan); break; }
     case 'install-update': startInstall(); break;
@@ -3193,8 +3269,8 @@ document.addEventListener('change',e=>{
 document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target&&e.target.id==='sy-pass'){ e.preventDefault(); const b=$('[data-action="sync-in"]')||$('[data-action="one-go"]'); if(b) b.click(); return; } if(e.key==='Enter'&&e.target&&e.target.id==='ck-new'){ e.preventDefault(); ckAdd(); return; } if(e.key==='Escape'&&(!$('#modal').hidden||!$('#modal2').hidden||!$('#addmenu').hidden)){ e.preventDefault(); closeTop(); } });
 window.addEventListener('hashchange',()=>{ const h=location.hash.slice(1); if(['dashboard','cases','orders','assets','parts','resources'].indexOf(h)>=0&&h!==S.view){ S.view=h; render(); } });
 (function(){ const h=location.hash.slice(1); if(['dashboard','cases','orders','assets','parts','resources'].indexOf(h)>=0) S.view=h; })();
-(function(){ if(!/^#qr=/.test(location.hash)) return; const link=PAGES_URL+location.hash; try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
-  setTimeout(()=>{ if(SY.sess&&SY.sess.verified) qrOpenWith(link); else toast('To sign in with a code, open Settings and choose Sign in with a QR code.',true); },1500); })();
+(function(){ if(!/^#(qr|link)=/.test(location.hash)) return; const link=PAGES_URL+location.hash; try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
+  setTimeout(()=>{ if(SY.sess&&SY.sess.verified) qrOpenWith(link); else toast('Scan that code from inside an app where you are already signed in.',true); },1500); })();
 
 /* called by the phone app's Back button; true means the page handled it */
 window.__back=function(){

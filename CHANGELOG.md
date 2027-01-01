@@ -1,5 +1,11 @@
 # Changelog
 
+## 6.2.0.0
+
+- Sign in with a code works between I Got This, Masrouf and Storage Inventory in any direction. The QR code is joined by a short 8-character code you can type, and any of the three apps that is signed in can approve it (Settings, Sign in another app).
+- A device still on the former I Got This account can switch to the shared account with a code instead of the password. It still does a last sync first, so the newest copy of everything moves along.
+- QR codes shown by versions up to 6.1 can still be scanned.
+
 ## 6.1.0.0
 
 - One account for I Got This, Masrouf and Storage Inventory. They now share one Firebase project (storageinventory-fd8ca); I Got This keeps its records in its own folder of the account. A device that is signed in to the former project keeps syncing there until you enter the shared password once in Settings. Before it switches, it does a last sync, so it takes the newest copy of everything along. The former project is not changed or emptied.
