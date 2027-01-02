@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.2.0.1
+
+- Settings no longer jumps back to the top. It was rebuilt on every background sync and update check; now only the parts that changed are refreshed, so the scroll position and anything being typed stay as they are.
+
 ## 6.2.0.0
 
 - Sign in with a code works between I Got This, Masrouf and Storage Inventory in any direction. The QR code is joined by a short 8-character code you can type, and any of the three apps that is signed in can approve it (Settings, Sign in another app).

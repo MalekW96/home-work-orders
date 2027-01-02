@@ -462,8 +462,8 @@ const MAX_ATT=8;
 const METERS=[['','No meter'],['km','Kilometres (km)'],['mi','Miles (mi)'],['h','Running hours (h)']];
 const KINDS=[['part','Part'],['labour','Labour'],['transport','Transport'],['travel','Travel'],['other','Other']];
 const KIND_LABELS={part:['Quantity','Unit cost'],labour:['Hours','Rate per hour'],transport:['Quantity','Cost each'],travel:['Trips or hours','Cost each'],other:['Quantity','Amount each']};
-const APP_VERSION='6.2.0.0';
-const RELEASE_NOTES=['Sign in with a code: no password needed if you are already signed in to Masrouf, Storage Inventory or I Got This somewhere.','The new device shows a QR code and a short code. Scan or type it in the app you are signed in to: Settings, Sign in another app.','Still on the old I Got This account? Settings now lets you switch with a code too.'];
+const APP_VERSION='6.2.0.1';
+const RELEASE_NOTES=['Settings no longer jumps back to the top while you scroll.','Sign in with a code: no password needed if you are already signed in to Masrouf, Storage Inventory or I Got This somewhere.','The new device shows a QR code and a short code. Scan or type it in the app you are signed in to: Settings, Sign in another app.','Still on the old I Got This account? Settings now lets you switch with a code too.'];
 const PAGES_URL='https://malekw96.github.io/home-work-orders/';
 const RELEASES_URL='https://github.com/MalekW96/home-work-orders/releases';
 const BRIDGE=window.AndroidBridge||window.IOSBridge;
@@ -2504,7 +2504,7 @@ function renderSettings(){
   if(focus) return;
   const was=!host.hidden&&!!host.querySelector('#st-h');
   host.hidden=false;
-  host.innerHTML=`<div class="scrim" data-action="close-modal"></div>
+  const html=`<div class="scrim" data-action="close-modal"></div>
   <section class="sheet narrow" role="dialog" aria-modal="true" aria-labelledby="st-h">
    <header class="sheet-h"><div><h2 id="st-h">Settings</h2></div><button type="button" class="icon" data-action="close-modal" aria-label="Close">&times;</button></header>
    <div class="sheet-b">
@@ -2524,7 +2524,18 @@ function renderSettings(){
     <div><h3 class="sec-h">Restore from a backup</h3>${canWrite()?`<label class="fld"><span>Backup file (JSON)</span><input id="st-restore" type="file" accept="application/json,.json"></label>${S.restore?`<p class="hint">${esc(S.restore.msg)}</p>${S.restore.ok?`<button type="button" class="btn sm primary" data-action="do-restore" style="margin-top:8px">Restore these records</button>`:''}`:`<p class="hint">Pick a Full backup file made by this app, for example to move your records from the web version to the phone.</p>`}`:`<p class="hint">Restoring is not available in this view.</p>`}</div>
    </div>
    <footer class="sheet-f"><span></span><div class="acts"><button type="button" class="btn primary" data-action="close-modal">Done</button></div></footer></section>`;
+  if(was) patchSettings(host,html); else host.innerHTML=html;
   keepStill(host,was); syncInert();
+}
+/* Syncing and update checks refresh Settings while it is open. Only the parts that changed are swapped, so the page
+   keeps its scroll position, a field being typed in and the button under the finger. */
+function patchSettings(host,html){
+  const t=document.createElement('template'); t.innerHTML=html;
+  const box=$('.sheet-b',host), top=box.scrollTop, next=[...$('.sheet-b',t.content).children], old=[...box.children];
+  next.forEach((n,i)=>{ const o=old[i]; if(!o) box.appendChild(n); else if(!o.isEqualNode(n)) o.replaceWith(n); });
+  old.slice(next.length).forEach(o=>o.remove());
+  box.querySelectorAll('#st-cur,#st-rl,#st-rt').forEach(i=>{ if(i!==document.activeElement&&i.value!==i.defaultValue) i.value=i.defaultValue; });
+  if(box.scrollTop!==top) box.scrollTop=top;
 }
 function backupBlock(){
   if(!SY.sess) return '<p class="hint">Sign in to back up your records.</p>';
